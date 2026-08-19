@@ -275,6 +275,58 @@ def test_refresh_generates_sorted_profiles(
     assert model_ids == sorted(model_ids), f"Profile keys are not sorted: {model_ids}"
 
 
+def test_refresh_preserves_strings_that_contain_json_literal_substrings(
+    tmp_path: Path,
+) -> None:
+    """A model ID/name containing `true`/`false`/`null` must round-trip exactly.
+
+    Regression test for a bug where converting JSON literals to Python literals
+    via global string replacement (`.replace("true", "True")`, etc.) also
+    corrupted matching substrings inside quoted keys and string values.
+    """
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    mock_response = Mock()
+    mock_response.json.return_value = {
+        "anthropic": {
+            "id": "anthropic",
+            "name": "Anthropic",
+            "models": {
+                "null-model": {
+                    "id": "null-model",
+                    "name": "true false null",
+                    "tool_call": True,
+                    "limit": {"context": 200000, "output": 4096},
+                    "modalities": {"input": ["text"], "output": ["text"]},
+                }
+            },
+        }
+    }
+    mock_response.raise_for_status = Mock()
+
+    with (
+        patch("langchain_model_profiles.cli.httpx.get", return_value=mock_response),
+        patch("builtins.input", return_value="y"),
+    ):
+        refresh("anthropic", data_dir)
+
+    profiles_file = data_dir / "_profiles.py"
+    spec = importlib.util.spec_from_file_location(
+        "generated_profiles_literal_substrings", profiles_file
+    )
+    assert spec
+    assert spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    # The key and the string value must be preserved verbatim...
+    assert "null-model" in module._PROFILES
+    assert module._PROFILES["null-model"]["name"] == "true false null"
+    # ...while the actual JSON boolean still converts to a real Python bool.
+    assert module._PROFILES["null-model"]["tool_calling"] is True
+
+
 def test_model_data_to_profile_captures_all_models_dev_fields() -> None:
     """Test that all models.dev fields are captured in the profile."""
     model_data = {
