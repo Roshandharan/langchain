@@ -57,6 +57,16 @@ class HuggingFaceEndpointEmbeddings(BaseModel, Embeddings):
         default_factory=from_env("HUGGINGFACEHUB_API_TOKEN", default=None)
     )
 
+    bill_to: str | None = None
+    """The org ID to bill inference API requests to, for org-level billing on
+        supported providers. See the [huggingface_hub documentation](
+        https://huggingface.co/docs/huggingface_hub/guides/inference#billing) for
+        details."""
+
+    additional_headers: dict[str, str] | None = None
+    """Additional headers to send with every request to the inference API, e.g.
+        for provider-specific billing or routing headers."""
+
     model_config = ConfigDict(
         extra="forbid",
         protected_namespaces=(),
@@ -93,12 +103,16 @@ class HuggingFaceEndpointEmbeddings(BaseModel, Embeddings):
                 model=self.model,
                 token=huggingfacehub_api_token,
                 provider=self.provider,  # type: ignore[arg-type]
+                bill_to=self.bill_to,
+                headers=self.additional_headers,
             )
 
             async_client = AsyncInferenceClient(
                 model=self.model,
                 token=huggingfacehub_api_token,
                 provider=self.provider,  # type: ignore[arg-type]
+                bill_to=self.bill_to,
+                headers=self.additional_headers,
             )
 
             if self.task not in VALID_TASKS:
