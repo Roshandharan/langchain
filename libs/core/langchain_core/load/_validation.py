@@ -47,12 +47,40 @@ def _needs_escaping(obj: dict[str, Any]) -> bool:
 def _escape_dict(obj: dict[str, Any]) -> dict[str, Any]:
     """Wrap a dict in the escape marker.
 
+    The contents are made JSON-safe (e.g. a `datetime` value becomes a
+    `not_implemented` placeholder) without otherwise touching their shape:
+    this does not apply `'lc'`-key escaping recursively, since escaped
+    content is treated as opaque user data that `_unescape_value` likewise
+    returns unprocessed on load.
+
     Example:
         ```python
         {"key": "value"}  # becomes {"__lc_escaped__": {"key": "value"}}
         ```
     """
-    return {_LC_ESCAPED_KEY: obj}
+    return {_LC_ESCAPED_KEY: _make_json_safe(obj)}
+
+
+def _make_json_safe(obj: Any) -> Any:
+    """Recursively coerce non-JSON-native values to safe placeholders.
+
+    Preserves dict/list structure and existing escape markers as-is; only
+    replaces values that `json.dumps` cannot handle on its own (e.g.
+    `datetime`) with a `not_implemented` placeholder.
+
+    Args:
+        obj: The value to make JSON-safe.
+
+    Returns:
+        A JSON-serializable equivalent of `obj`.
+    """
+    if isinstance(obj, dict):
+        return {k: _make_json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_make_json_safe(item) for item in obj]
+    if isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    return to_json_not_implemented(obj)
 
 
 def _is_escaped_dict(obj: dict[str, Any]) -> bool:

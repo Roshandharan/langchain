@@ -1,6 +1,7 @@
 import inspect
 import json
 import warnings
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -695,6 +696,60 @@ class TestDumpdEscapesLcKeyInPlainDicts:
         assert isinstance(roundtripped, Document)
         assert roundtripped.metadata == poisoned_metadata
         assert isinstance(roundtripped.metadata["id"][0], dict)
+
+    def test_dumps_with_lc_key_and_non_json_native_value(self) -> None:
+        """A `'lc'`-keyed dict with a `datetime` value must not crash `dumps()`.
+
+        Regression test: escaping a dict (because it has an `'lc'` key)
+        previously wrapped its contents as-is without recursing into them, so
+        a non-JSON-native value like `datetime` reached `json.dumps`
+        unconverted and raised `TypeError`.
+        """
+        data = {"lc": "en", "indexed_at": datetime(2024, 1, 1, tzinfo=UTC)}
+
+        # Must not raise.
+        result = dumps(data)
+
+        assert json.loads(result)["__lc_escaped__"]["lc"] == "en"
+        assert (
+            json.loads(result)["__lc_escaped__"]["indexed_at"]["type"]
+            == "not_implemented"
+        )
+
+    def test_dumpd_with_lc_key_and_non_json_native_value_is_json_dumpable(
+        self,
+    ) -> None:
+        """`dumpd()`'s contract is that its result can be passed to `json.dumps`.
+
+        Regression test for the `Document.metadata` path described in the
+        issue: `dumpd()` itself did not raise, but the dict it returned
+        contained a raw `datetime` and could not be passed to `json.dumps`.
+        """
+        doc = Document(
+            page_content="hi",
+            metadata={"lc": "en", "indexed_at": datetime(2024, 1, 1, tzinfo=UTC)},
+        )
+
+        serialized = dumpd(doc)
+
+        # This is what InMemoryVectorStore.dump() and LangSmith tracing do.
+        json.dumps(serialized)  # must not raise
+
+        escaped_metadata = serialized["kwargs"]["metadata"]["__lc_escaped__"]
+        assert escaped_metadata["lc"] == "en"
+        assert escaped_metadata["indexed_at"]["type"] == "not_implemented"
+
+    def test_lc_keyed_string_value_round_trips_unmodified(self) -> None:
+        """An ordinary string value must not be corrupted by escaping.
+
+        `'lc'` here is user data (e.g. a locale field), not a forged LC
+        envelope (`lc == 1`), and must come back exactly as written.
+        """
+        doc = Document(page_content="hi", metadata={"lc": "en"})
+
+        roundtripped = load(dumpd(doc), allowed_objects="all")
+
+        assert roundtripped.metadata == {"lc": "en"}
 
 
 class TestInitValidator:
